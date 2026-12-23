@@ -1,0 +1,7 @@
+*.jks
+*.keystore
+classes*/
+dex/
+*.jar
+raw.apk
+aligned.apk
