@@ -20,7 +20,7 @@ final class Session {
  return host+"|"+Base64.getEncoder().encodeToString(c.getIV())+"|"+Base64.getEncoder().encodeToString(c.doFinal(cookie.getBytes(UTF_8)));
  }
  static void open(SecretKey key,String blob,Catalog api)throws Exception{
- String[] a=blob.split("[|]",-1);if(a.length!=3||!Arrays.asList(Catalog.hosts).contains(a[0]))throw new java.io.IOException();
+ String[] a=blob.split("[|]",-1);if(a.length!=3||!Mirror.valid(a[0]))throw new java.io.IOException();
  Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,Base64.getDecoder().decode(a[1])));c.updateAAD(a[0].getBytes(UTF_8));
  String cookie=new String(c.doFinal(Base64.getDecoder().decode(a[2])),UTF_8);
  if(!cookie.matches("remix_userid=[0-9]+; remix_userkey=[a-zA-Z0-9._-]+"))throw new java.io.IOException();
@@ -31,7 +31,7 @@ final class Session {
  }
  static synchronized void restore(SharedPreferences p,Catalog api)throws Exception{
  String blob=p.getString("session08","");if(blob.isEmpty())return;
- if(!blob.startsWith(Catalog.hosts[0]+"|")){clear(p,api);return;}
+ if(!Mirror.valid(blob.split("[|]",2)[0])){clear(p,api);return;}
  open(key(),blob,api);
  }
  static synchronized void clear(SharedPreferences p,Catalog api){

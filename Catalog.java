@@ -5,9 +5,8 @@ import java.util.*;
 import java.nio.file.*;
 import org.json.*;
 class Catalog{
- static final String[] hosts={"zh.can101.ru"};
- volatile String host=hosts[0];
- volatile String cookie="";
+ volatile String host="";
+  volatile String cookie="";
  volatile String accountHost="";
  
  
@@ -17,7 +16,8 @@ class Catalog{
  path(api("/eapi/book/search",sample,false).getJSONArray("books").getJSONObject(0));
  return host+"\n书目连接正常   ·   "+(System.nanoTime()-start)/1000000+" ms";
  }
- String[] candidates(){return hosts;} static class Login extends IOException{}
+ String[] candidates(){return new String[]{host};}
+ static class Login extends IOException{}
  static String enc(String s)throws Exception{return URLEncoder.encode(s,"UTF-8");}
  static String value(JSONObject o,String key){return o.isNull(key)?"":o.optString(key,"");}
  static String path(JSONObject b)throws Exception{

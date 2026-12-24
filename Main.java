@@ -19,13 +19,92 @@ public class Main extends Activity {
  void msg(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
  public void onCreate(Bundle b){
  super.onCreate(b);p=getSharedPreferences("books",0);
+ p.edit().remove("route15").remove("mirror16").apply();
  if(p.contains("line08"))p.edit().remove("line08").apply();
  jobs.execute(()->{try{Session.restore(p,api);}catch(Exception ex){ui(()->msg("无法读取已保存会话，请重新登录"));}ui(()->{restored=true;if(tab==2)settings();});});
  root=new LinearLayout(this);root.setOrientation(1);setContentView(root);
  root.setOnApplyWindowInsetsListener((v,w)->{v.setPadding(dp(16),w.getSystemWindowInsetTop()+dp(12),dp(16),w.getSystemWindowInsetBottom()+dp(10));return w;});
  if("listen".equals(getIntent().getAction())&&Player.live!=null)showPlayer();else go(p.getInt("home",0));
  }
- void reset(){
+ TextView autoButton,bookLabel;
+ boolean rolling;
+ int level,loadId;
+ LinearLayout speedPanel;
+ TextView speedText;
+ TextView tune;
+ void speedInfo(){speedText.setText("翻页速度   "+level+" dp/s");}
+ String upcoming;
+ long bottomSince;
+ final ScrollSpeed pace=new ScrollSpeed();
+ final Choreographer.FrameCallback frames=this::scrollFrame;
+ void stopRolling(){
+ if(!rolling)return;
+ rolling=false;loadId++;upcoming=null;
+ Choreographer.getInstance().removeFrameCallback(frames);
+ article.setTranslationY(0);sv.setKeepScreenOn(false);autoButton.setText("自动");autoButton.setTextColor(green);autoButton.setBackground(null);
+ }
+ void preload(){
+ int token=++loadId;upcoming=null;
+ if(pos+1>=p.getInt("c"+id,0))return;
+ File f=new File(dir(id),(pos+1)+".txt");
+ images.execute(()->{
+ try{String next=new String(Files.readAllBytes(f.toPath()),"UTF-8");
+ ui(()->{if(token==loadId)upcoming=next;});}
+ catch(IOException e){ui(()->{if(token==loadId){stopRolling();msg("下一节读取失败");}});}
+ });
+ }
+ void beginRolling(){
+ if(rolling||active()!=null)return;speedInfo();
+ rolling=true;pace.last=bottomSince=0;pace.fraction=0;
+ autoButton.setText("暂停");autoButton.setTextColor(card);round(autoButton,green);
+ sv.setKeepScreenOn(true);preload();Choreographer.getInstance().postFrameCallback(frames);
+ }
+ void scrollFrame(long now){
+ if(!rolling)return;
+ if(!sv.isShown()){stopRolling();return;}
+ if(!hasWindowFocus()){
+ pace.last=bottomSince=0;Choreographer.getInstance().postFrameCallback(frames);return;
+ }
+ if(sv.canScrollVertically(1)){
+ bottomSince=0;
+ float speed=level;
+ int dy=pace.step(now,getResources().getDisplayMetrics().density,speed);
+ article.setTranslationY(-(float)pace.fraction);
+ if(dy>0)sv.scrollBy(0,dy);
+ }else{
+
+ if(bottomSince==0)bottomSince=now;
+ if(now-bottomSince>1800000000L){
+ if(pos+1>=p.getInt("c"+id,0)){stopRolling();save();msg("已到全书末尾");return;}
+ if(upcoming!=null){
+ body=upcoming;pos++;article.setText(body,TextView.BufferType.SPANNABLE);
+ bookLabel.setText(p.getString("n_"+id,"")+"   /   "+(pos+1)+" · "+p.getInt("c"+id,0));
+ sv.scrollTo(0,0);save();pace.last=bottomSince=0;preload();
+ }
+ }
+ }
+ Choreographer.getInstance().postFrameCallback(frames);
+ }
+ void createSpeedPanel(){
+ level=p.getInt("scrollDp",ScrollSpeed.DP[p.getInt("scrollSpeed",3)]);
+ speedPanel=box(root,1,card);speedPanel.setVisibility(View.GONE);
+ speedText=label(speedPanel,"",13,muted,null);
+ SeekBar slider=new SeekBar(this);slider.setMax(68);slider.setProgress(level-4);
+ android.content.res.ColorStateList tint=android.content.res.ColorStateList.valueOf(green);
+ slider.setProgressTintList(tint);slider.setThumbTintList(tint);slider.setContentDescription("自动翻页基础速度");
+ slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+ public void onProgressChanged(SeekBar v,int n,boolean user){if(user){level=n+4;speedInfo();}}
+ public void onStartTrackingTouch(SeekBar v){}
+ public void onStopTrackingTouch(SeekBar v){p.edit().putInt("scrollDp",level).apply();}
+ });
+ speedPanel.addView(slider,-1,dp(42));
+ }
+ void autoMenu(){
+ boolean open=speedPanel.getVisibility()!=View.VISIBLE;
+ speedPanel.setVisibility(open?View.VISIBLE:View.GONE);
+ if(open){speedInfo();beginRolling();}
+ }
+ void reset(){stopRolling();
  root.removeAllViews();int mode=p.getInt("theme",0);boolean night=mode==2;
  bg=new int[]{0xfff6f7f3,0xffdcebdc,0xff171e1d}[mode];fg=night?0xffdddcd0:0xff213730;
  green=night?0xff8bd5bb:0xff126453;card=night?0xff27312f:mode==1?0xffc9dfcd:0xffffffff;muted=night?0xffa5b9ae:0xff597068;
@@ -90,22 +169,23 @@ public class Main extends Activity {
  runOnUiThread(()->{if(id==null&&tab==1){fav=false;shelf();}else msg("已加入书架");});
  }catch(Exception e){File[] files=folder.listFiles();if(files!=null)for(File f:files)f.delete();folder.delete();runOnUiThread(()->msg("导入失败，请选择 64 MB 内的纯文本或未加密 EPUB"));}finally{tmp.delete();}
  }).start();}
- void theme(){sheet("阅读配色",new String[]{"暖纸","护眼绿","夜间"},p.getInt("theme",0),3,null,i->{p.edit().putInt("theme",i).apply();if(id==null)go(tab);else read(pos,sv.getScrollY());});}
- void save(){if(id!=null&&sv!=null&&!(Player.live!=null&&id.equals(Player.live.book)&&pos!=Player.live.chapter))p.edit().putInt("i"+id,pos).putInt("y"+id,sv.getScrollY()).putLong("t"+id,System.currentTimeMillis()).apply();}
+ void theme(){sheet("阅读配色",new String[]{"暖纸","护眼绿","夜间"},p.getInt("theme",0),3,null,i->{p.edit().putInt("theme",i).apply();if(id==null)go(tab);else read(pos,plainOffset());});}
+ int plainOffset(){return Math.max(0,sv.getScrollY()-article.getPaddingTop()+dp(12));}
+ void save(){if(id!=null&&sv!=null&&!(Player.live!=null&&id.equals(Player.live.book)&&pos!=Player.live.chapter))p.edit().putInt("i"+id,pos).putInt("y"+id,plainOffset()).putLong("t"+id,System.currentTimeMillis()).apply();}
  void read(int i,int y){tab=1;
  if(i<0||i>=p.getInt("c"+id,0)){msg("已到边界");return;}
  Player currentPlayer=active();if(currentPlayer!=null&&currentPlayer.chapter!=i)currentPlayer.finish(null);pos=i;reset();
  try{body=new String(Files.readAllBytes(new File(dir(id),i+".txt").toPath()),"UTF-8");}catch(Exception e){shelf();msg("章节读取失败");return;}
- LinearLayout bar=box(root,0,0);bar.setPadding(0,dp(5),0,0);btn(bar,"‹ 书架",this::onBackPressed);btn(bar,"配色",this::theme);btn(bar,"字号",()->sheet("正文字号",new String[]{"小","标准","大","特大"},(p.getInt("size",19)-16)/3,4,null,n->{p.edit().putInt("size",16+n*3).apply();read(pos,sv.getScrollY());}));
+ LinearLayout bar=box(root,0,0);bar.setPadding(0,dp(5),0,0);btn(bar,"‹ 书架",this::onBackPressed);btn(bar,"配色",this::theme);btn(bar,"字号",()->sheet("正文字号",new String[]{"小","标准","大","特大"},(p.getInt("size",19)-16)/3,4,null,n->{p.edit().putInt("size",16+n*3).apply();read(pos,plainOffset());}));
  listen=label(bar,"朗读",15,green,this::voice); controls=box(root,0,card);controls.setVisibility(View.GONE);
  LinearLayout meta=box(root,0,0);
- TextView bookLabel=label(meta,p.getString("n_"+id,"")+"   /   "+(i+1)+" · "+p.getInt("c"+id,0),13,muted,null);
+ bookLabel=label(meta,p.getString("n_"+id,"")+"   /   "+(i+1)+" · "+p.getInt("c"+id,0),13,muted,null);
  bookLabel.setSingleLine();bookLabel.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
  queueLabel=label(meta,"",12,green,null);queueLabel.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
  sv=new PageScroll();root.addView(sv,new LinearLayout.LayoutParams(-1,0,1));article=new TextView(this);article.setText(body,TextView.BufferType.SPANNABLE);article.setTextColor(fg);article.setTextSize(p.getInt("size",19));article.setLineSpacing(0,1.55f);article.setPadding(dp(6),dp(12),dp(6),dp(18));sv.addView(article);
- ScrollView current=sv;sv.post(()->{if(current==sv){current.scrollTo(0,y<0?Math.max(0,article.getHeight()-current.getHeight()):y);save();sync();}});
+ ScrollView current=sv;sv.post(()->{if(current==sv){Player live=active();if(live!=null&&live.chapter==pos&&live.start>0&&article.getLayout()!=null)current.scrollTo(0,Math.max(0,article.getLayout().getLineTop(article.getLayout().getLineForOffset(live.start))-current.getHeight()/3+dp(12)));else current.scrollTo(0,y<0?Math.max(0,article.getHeight()-current.getHeight()):y);save();sync();}});
  root.removeView(controls);root.addView(controls);
- LinearLayout foot=box(root,0,card);btn(foot,"上一节",()->read(pos-1,0));btn(foot,"目录",()->{try{String[] names=Files.readAllLines(new File(dir(id),"index").toPath()).toArray(new String[0]);new AlertDialog.Builder(this).setSingleChoiceItems(names,pos,(d,n)->{d.dismiss();read(n,0);}).show();}catch(Exception e){msg("无法读取目录");}});btn(foot,"下一节",()->read(pos+1,0));
+ createSpeedPanel();LinearLayout foot=box(root,0,card);btn(foot,"上一节",()->read(pos-1,0));btn(foot,"目录",()->{try{String[] names=Files.readAllLines(new File(dir(id),"index").toPath()).toArray(new String[0]);new AlertDialog.Builder(this).setSingleChoiceItems(names,pos,(d,n)->{d.dismiss();read(n,0);}).show();}catch(Exception e){msg("无法读取目录");}});autoButton=label(foot,"自动",15,green,()->{if(rolling)stopRolling();else beginRolling();});tune=label(foot,"调速",15,green,this::autoMenu);btn(foot,"下一节",()->read(pos+1,0));
  }
  static final String[] codes={"zh-CN-XiaoxiaoNeural","zh-CN-YunxiNeural","zh-CN-XiaoyiNeural","zh-CN-YunjianNeural","zh-CN-YunyangNeural","zh-HK-HiuGaaiNeural","zh-TW-HsiaoChenNeural","en-US-AriaNeural","en-US-GuyNeural"};
  static final String[] names={"晓晓   ·   普通话女声","云希   ·   普通话男声","晓伊   ·   普通话女声","云健   ·   普通话男声","云扬   ·   普通话男声","晓佳   ·   粤语女声","晓臻   ·   台湾普通话女声","Aria   ·   美式英语女声","Guy   ·   美式英语男声"};
@@ -115,7 +195,7 @@ public class Main extends Activity {
  void openPlayer(Intent i){if("listen".equals(i.getAction()))showPlayer();}
  protected void onNewIntent(Intent i){super.onNewIntent(i);openPlayer(i);}
  protected void onResume(){super.onResume();Player.listener=this::sync;sync();}
- protected void onPause(){Player.listener=null;save();super.onPause();}
+ protected void onPause(){if(sv instanceof PageScroll)((PageScroll)sv).halt();stopRolling();Player.listener=null;save();super.onPause();}
  public void onBackPressed(){if(id!=null){save();shelf();}else if(tab==0&&!term.isEmpty()){feed("",0,1);}else super.onBackPressed();}
  ImageButton toggle,miniToggle;
  LinearLayout mini;
@@ -144,6 +224,12 @@ public class Main extends Activity {
  if(id==null){miniSync();return;}
  Player r=active();
  if(controls==null||article==null||queueLabel==null)return;
+ if(r!=null)stopRolling();
+ autoButton.setVisibility(r==null?View.VISIBLE:View.GONE);
+ tune.setVisibility(r==null?View.VISIBLE:View.GONE);
+ if(r!=null)speedPanel.setVisibility(View.GONE);
+ PageScroll page=(PageScroll)sv;
+ page.mode(r!=null);
  String cache=r==null?"":(r.cached()==0&&r.retries>0?"等待网络":"已缓存 "+r.cached()+"/"+Narration.LIMIT);
  if(!cache.contentEquals(queueLabel.getText()))queueLabel.setText(cache);
  if(r==null){listen.setText("朗读");controls.setVisibility(View.GONE);
@@ -159,16 +245,15 @@ public class Main extends Activity {
  paintPlay(toggle,r);
  ((TextView)controls.getChildAt(0)).setText(r.speed()+"×");
  ((TextView)controls.getChildAt(1)).setText(r.minutes==0?"定时":r.minutes+"分");
- if(r.end<=r.start||r.end>body.length()||markedView==article&&marked==r.start)return;
+ if(r.paused||!r.prepared)page.halt();
+ if(r.end<=r.start||r.end>body.length())return;
+ if(!r.paused&&r.prepared)page.follow();
+ if(markedView==article&&marked==r.start)return;
  markedView=article;marked=r.start;
  android.text.Spannable t=(android.text.Spannable)article.getText();
  if(mark!=null)t.removeSpan(mark);
  mark=new android.text.style.BackgroundColorSpan(p.getInt("theme",0)==2?0xff3b6252:0xfff5d88b);
  t.setSpan(mark,r.start,r.end,33);
- TextView v=article;v.post(()->{if(article==v&&v.getLayout()!=null&&marked>=0){
- android.text.Layout l=v.getLayout();int y=l.getLineTop(l.getLineForOffset(marked));
- if(y<sv.getScrollY()||l.getLineBottom(l.getLineForOffset(Math.max(marked,r.end-1)))>sv.getScrollY()+sv.getHeight()-dp(20))
- ((PageScroll)sv).slide(Math.max(0,y-sv.getHeight()/5));}});
  }
  static final String[] rates={"0.75","0.9","1.0","1.1","1.25","1.5","1.75","2.0"};
  void rate(){sheet("朗读倍速",rates,Arrays.asList(rates).indexOf(String.valueOf(p.getFloat("rate",1f))),4,null,n->{Player r=active();if(r!=null)r.rate(Float.parseFloat(rates[n]));});}
@@ -187,18 +272,61 @@ public class Main extends Activity {
  });}
  class PageScroll extends ScrollView{
  float x,y;int origin;boolean held;
- android.animation.ValueAnimator motion;
- boolean touching;long manualUntil;
+ boolean touching,tracking,moving;
+ long manualUntil,last;
+ int shift;
+ double location,velocity;
  PageScroll(){super(Main.this);setOverScrollMode(OVER_SCROLL_NEVER);}
- void slide(int target){
- if(touching||SystemClock.uptimeMillis()<manualUntil)return;
- if(motion!=null)motion.cancel();
- int now=getScrollY();target=Math.min(target,Math.max(0,article.getHeight()-getHeight()));
- if(now==target)return;
- motion=android.animation.ValueAnimator.ofInt(now,target);
- motion.setDuration(Math.min(245,110+Math.abs(target-now)*140/Math.max(1,getHeight())));
- motion.setInterpolator(new android.view.animation.DecelerateInterpolator(1.4f));
- motion.addUpdateListener(a->scrollTo(0,(Integer)a.getAnimatedValue()));motion.start();
+ public void computeScroll(){if(!rolling&&!moving)super.computeScroll();}
+ void mode(boolean enabled){
+ if(enabled==tracking)return;
+ tracking=enabled;halt();manualUntil=0;requestLayout();
+ }
+ protected void onMeasure(int w,int h){
+ if(getChildCount()>0){
+ View child=getChildAt(0);
+ int height=MeasureSpec.getSize(h);
+ int top=tracking?height/3:dp(12),bottom=tracking?height-height/3:dp(18);
+ shift+=top-child.getPaddingTop();
+ child.setPadding(dp(6),top,dp(6),bottom);
+ }
+ super.onMeasure(w,h);
+ }
+ protected void onLayout(boolean changed,int l,int t,int r,int b){
+ int offset=getScrollY()+shift;shift=0;
+ super.onLayout(changed,l,t,r,b);
+ if(offset!=getScrollY())scrollTo(0,offset);
+ if(tracking)follow();
+ }
+ void halt(){
+ removeCallbacks(rejoin);
+ Choreographer.getInstance().removeFrameCallback(frame);
+ if(moving&&getChildCount()>0)getChildAt(0).setTranslationY(0);
+ moving=false;last=0;velocity=0;
+ }
+ final Runnable rejoin=this::follow;
+ void follow(){
+ if(!tracking||moving||touching||sv!=this||Player.listener==null)return;
+ Player r=active();if(r==null||r.paused||!r.prepared)return;
+ long delay=manualUntil-SystemClock.uptimeMillis();
+ removeCallbacks(rejoin);
+ if(delay>0){postDelayed(rejoin,delay);return;}
+ moving=true;last=0;location=getScrollY();Choreographer.getInstance().postFrameCallback(frame);
+ }
+ final Choreographer.FrameCallback frame=this::moveFrame;
+ void moveFrame(long now){
+ Player r=active();
+ if(sv!=this||!tracking||touching||r==null||r.paused||!r.prepared||r.chapter!=pos||r.end<=r.start||article.getLayout()==null||!isShown()){halt();return;}
+ if(last==0)location=getScrollY();
+ android.text.Layout lines=article.getLayout();
+ int target=lines.getLineTop(lines.getLineForOffset(r.start));
+ double dt=last==0?0:Math.min(.025,(now-last)*1e-9);last=now;
+ double delta=target-location;
+ if(Math.abs(delta)<.45){scrollTo(0,target);halt();return;}
+ velocity=ScrollSpeed.ease(velocity,delta,dt,getHeight());
+ location+=Math.copySign(Math.min(Math.abs(delta),Math.abs(velocity*dt)),delta);
+ int y=(int)location;scrollTo(0,y);article.setTranslationY((float)(y-location));
+ Choreographer.getInstance().postFrameCallback(frame);
  }
  final Runnable press=()->{
  if(sv!=this||article.getLayout()==null||getScrollY()+y>article.getHeight())return;
@@ -210,13 +338,13 @@ public class Main extends Activity {
  public boolean dispatchTouchEvent(MotionEvent e){
  switch(e.getActionMasked()){
  case MotionEvent.ACTION_DOWN:
- manualUntil=SystemClock.uptimeMillis()+3000;touching=true;if(motion!=null)motion.cancel();
+ stopRolling();manualUntil=SystemClock.uptimeMillis()+3000;touching=true;halt();
  x=e.getX();y=e.getY();origin=getScrollY();held=false;removeCallbacks(press);postDelayed(press,ViewConfiguration.getLongPressTimeout());break;
  case MotionEvent.ACTION_MOVE:
  if(Math.abs(e.getY()-y)>dp(8)||Math.abs(e.getX()-x)>dp(8))removeCallbacks(press);break;
- case MotionEvent.ACTION_CANCEL:touching=false;case MotionEvent.ACTION_POINTER_DOWN:removeCallbacks(press);break;
+ case MotionEvent.ACTION_CANCEL:touching=false;if(tracking)postDelayed(rejoin,2200);case MotionEvent.ACTION_POINTER_DOWN:removeCallbacks(press);break;
  case MotionEvent.ACTION_UP:
- touching=false;removeCallbacks(press);float delta=e.getY()-y;
+ touching=false;if(tracking){manualUntil=SystemClock.uptimeMillis()+2200;postDelayed(rejoin,2200);}removeCallbacks(press);float delta=e.getY()-y;
  int bottom=Math.max(0,article.getHeight()-getHeight());
  int jump=Pages.boundary(delta,origin,bottom,dp(55),pos,p.getInt("c"+id,0));
  if(!held&&jump!=0&&Math.abs(delta)>Math.abs(e.getX()-x)){
@@ -227,7 +355,7 @@ public class Main extends Activity {
  }
  return super.dispatchTouchEvent(e);
  }
- protected void onDetachedFromWindow(){if(motion!=null)motion.cancel();removeCallbacks(press);super.onDetachedFromWindow();}
+ protected void onDetachedFromWindow(){halt();removeCallbacks(press);super.onDetachedFromWindow();}
  }
  TextView text(LinearLayout l,String s,int size,int color){
  TextView v=new TextView(this);v.setText(s);v.setTextColor(color);v.setTextSize(size);v.setPadding(dp(9),dp(7),dp(9),dp(7));l.addView(v,-1,-2);return v;}
@@ -236,7 +364,7 @@ public class Main extends Activity {
  void error(Exception e){ui(()->state(e instanceof IOException&&e.getMessage()!=null?e.getMessage():"请求失败，请稍后重试",false));}
  void details(JSONObject summary){
  if(busy)return;state("正在获取详情…",true);
- jobs.execute(()->{try{JSONObject b=api.detail(summary);ui(()->{
+ jobs.execute(()->{try{resolveEntry(false);JSONObject b=api.detail(summary);ui(()->{
  if(tab!=0||id!=null){busy=false;return;}state(api.host+"  ·  "+Catalog.value(b,"title"),false);
  ScrollView scroll=new ScrollView(this);LinearLayout panel=column();scroll.addView(panel);
  text(panel,Catalog.value(b,"title"),21,0xff184a3e);
@@ -257,7 +385,7 @@ public class Main extends Activity {
  dialog.show();
  }
  void webLogin(String origin,JSONObject book){
- if(busy||loading||!Arrays.asList(Catalog.hosts).contains(origin)||!api.cookie.isEmpty()){msg("当前状态已变化，请重新打开登录");return;}
+ if(busy||loading||!Mirror.valid(origin)||!origin.equals(api.host)||!api.cookie.isEmpty()){msg("当前状态已变化，请重新打开登录");return;}
  String base="https://"+origin;
  android.webkit.WebView web=new android.webkit.WebView(this);
  android.webkit.CookieManager jar=android.webkit.CookieManager.getInstance();
@@ -265,25 +393,37 @@ public class Main extends Activity {
  web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
  web.getSettings().setAllowFileAccess(false);web.getSettings().setAllowContentAccess(false);web.getSettings().setJavaScriptEnabled(true);
  web.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
- web.setWebViewClient(new android.webkit.WebViewClient(){
- boolean permitted(Uri u){return "https".equals(u.getScheme())&&origin.equals(u.getHost())&&(u.getPort()==443||u.getPort()==-1);}
- public boolean shouldOverrideUrlLoading(android.webkit.WebView v,android.webkit.WebResourceRequest req){if(req.isForMainFrame()&&!permitted(req.getUrl())){msg("已阻止跨域跳转，请核对登录站点");return true;}return false;}
- public android.webkit.WebResourceResponse shouldInterceptRequest(android.webkit.WebView v,android.webkit.WebResourceRequest req){return req.isForMainFrame()&&!permitted(req.getUrl())?new android.webkit.WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0])):null;}
- });
  AlertDialog d=new AlertDialog.Builder(this).setTitle(origin).setView(web).setNegativeButton("取消",null).setPositiveButton("已登录，验证账号",null).create();
- d.setOnDismissListener(x->{web.stopLoading();web.destroy();jar.removeAllCookies(null);});
+ web.setWebViewClient(new android.webkit.WebViewClient(){
+ volatile String pageHost=origin;
+ boolean permitted(Uri u){try{Mirror.target(u.toString());return true;}catch(Exception ex){return false;}}
+ public boolean shouldOverrideUrlLoading(android.webkit.WebView v,android.webkit.WebResourceRequest req){
+ if(req.isForMainFrame()&&!permitted(req.getUrl())){msg("仅支持 HTTPS 网页");return true;}return false;}
+ public void onPageStarted(android.webkit.WebView v,String url,Bitmap icon){
+ try{pageHost=Mirror.target(url);d.setTitle(pageHost);}catch(Exception ex){v.stopLoading();}
+ }
+ public android.webkit.WebResourceResponse shouldInterceptRequest(android.webkit.WebView v,android.webkit.WebResourceRequest req){
+ if(!req.isForMainFrame())return null;
+ try{String h=Mirror.target(req.getUrl().toString());Mirror.checkPublic(h);
+ if("GET".equals(req.getMethod())||h.equals(pageHost))return null;}catch(Exception ignored){}
+ return new android.webkit.WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));}
+ }); d.setOnDismissListener(x->{web.stopLoading();web.destroy();jar.removeAllCookies(null);});
  d.show();d.getWindow().setLayout(-1,-1);d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
  d.getButton(-1).setOnClickListener(v->{
- String raw=jar.getCookie(base+"/");Map<String,String> parts=new HashMap<>();
+ final String actual;
+ try{actual=Mirror.target(web.getUrl());}catch(Exception e){msg("请等待登录页面加载");return;}
+ String raw=jar.getCookie("https://"+actual+"/");Map<String,String> parts=new HashMap<>();
  if(raw!=null)for(String piece:raw.split(";"))Auth.add(parts,piece);
  String uid=parts.get("remix_userid"),key=parts.get("remix_userkey");
  if(uid==null||key==null||!uid.matches("[1-9][0-9]*")||!key.matches("[a-zA-Z0-9._-]{1,1024}")){msg("尚未收到登录会话，请先在页面中登录");return;}
  d.dismiss();busy=true;jobs.execute(()->{
  try{
- api.accountHost=origin;api.cookie="remix_userid="+uid+"; remix_userkey="+key;api.verify();
- try{Session.save(p,api);}catch(Exception e){ui(()->msg("本次登录有效，但未能保存会话"));}
+ Mirror.checkPublic(actual);
+ api.accountHost=actual;api.cookie="remix_userid="+uid+"; remix_userkey="+key;api.verify();
+ 
+ try{Session.save(p,api);p.edit().putString("loginEntry",api.host).apply();}catch(Exception e){ui(()->msg("本次登录有效，但未能保存会话"));}
  ui(()->{busy=false;if(book!=null)download(book,null,null);else{msg("已验证登录");if(tab==2)settings();}});
- }catch(Exception e){ui(()->problem(e,book,origin,true));}
+ }catch(Exception e){ui(()->problem(e,book,actual,true));}
  });
  });
  web.loadUrl(base+"/login");
@@ -303,7 +443,7 @@ public class Main extends Activity {
  jobs.execute(()->{try{
  if(email!=null){
  if(!api.host.equals(origin))throw new Auth.Problem("DOMAIN","登录域名已变化，请重新确认");api.login(email,password);
- try{Session.save(p,api);}catch(Exception unable){ui(()->msg("仅本次登录有效，设备未能保存会话"));}
+ try{Session.save(p,api);p.edit().putString("loginEntry",api.host).apply();}catch(Exception unable){ui(()->msg("仅本次登录有效，设备未能保存会话"));}
  if(b==null){ui(()->{busy=false;msg("登录成功");if(tab==2)settings();});return;}
  }
  java.net.URL link=api.link(b);ui(()->state("正在下载并整理章节…",true));
@@ -344,21 +484,39 @@ public class Main extends Activity {
  void state(String s,boolean active){busy=active;if(status!=null)status.setText(s);if(!active&&tab==0&&first>0&&!s.contains(" · "))msg(s);}
   void account(){
  if(busy||loading||!restored){msg("请稍候，正在处理书站请求");return;}
- if(api.cookie.isEmpty()){login(null);return;}
+ if(api.cookie.isEmpty()){busy=true;jobs.execute(()->{try{resolveEntry(false);ui(()->{busy=false;if(tab==2)login(null);});}catch(Exception e){ui(()->{busy=false;msg("无法验证入口目标");});}});return;}
  new AlertDialog.Builder(this).setTitle("退出本机登录？").setMessage("将清除 "+api.accountHost+" 的本机会话，书架和阅读进度保留。").setPositiveButton("退出登录",(d,n)->{
  busy=true;jobs.execute(()->{Session.clear(p,api);ui(()->{busy=false;if(tab==2)settings();msg("已退出登录");});});
  }).setNegativeButton("取消",null).show();
  }
  boolean restored;
- void measure(){
- if(busy||loading){msg("请等待当前请求完成");return;}
- busy=true;
- TextView report=new TextView(this);report.setPadding(dp(24),dp(12),dp(20),dp(12));report.setText("正在检测书目接口…");
- AlertDialog box=new AlertDialog.Builder(this).setTitle("书城连接检测").setView(report).setPositiveButton("关闭",null).show();
- jobs.execute(()->{String previously=api.host;String result;
- try{result=api.measure();}catch(Exception e){result=api.host+"\n书目连接失败，请检查网络后重试";}
 
- String text=result;ui(()->{busy=false;if(box.isShowing())report.setText(text);if(tab==2)settings();});});
+ volatile long resolvedAt;
+ android.net.Network lastNetwork;
+ android.net.Network network(){return getSystemService(android.net.ConnectivityManager.class).getActiveNetwork();}
+ void resolveEntry(boolean force)throws Exception{
+ android.net.Network current=network();
+ if(!force&&!api.host.isEmpty()&&Objects.equals(lastNetwork,current)&&SystemClock.elapsedRealtime()-resolvedAt<900000L)return;
+ String h=Mirror.find();
+ boolean changed=!api.cookie.isEmpty()&&!p.getString("loginEntry",api.accountHost).equals(h);
+ if(changed)Session.clear(p,api);
+ api.host=h;lastNetwork=current;resolvedAt=SystemClock.elapsedRealtime();
+ ui(()->{if(changed)msg("入口已切换域名，请确认新地址后登录");if(tab==2)settings();});
+ }
+ JSONArray routed(boolean rank,String q,int num,boolean chinese)throws Exception{
+ resolveEntry(false);
+ try{return rank?api.popular():api.browse(q,num,chinese,16);}
+ catch(Exception original){
+ String old=api.host;resolveEntry(true);
+ if(old.equals(api.host))throw original;
+ return rank?api.popular():api.browse(q,num,chinese,16);
+ }
+ }
+ void refreshMirror(){
+ if(loading||busy||!restored){msg("请稍后重试");return;}
+ busy=true;
+ jobs.execute(()->{try{resolveEntry(true);ui(()->{busy=false;msg(Mirror.ENTRY+" → "+api.host+" · 书目正常");books=null;page=1;first=topOffset=0;});}
+ catch(Exception e){ui(()->{busy=false;msg("入口跳转或书目验证失败，请检查网络");});}});
  }
  void settings(){
  tab=2;id=null;reset();label(root,"设置",27,fg,null);
@@ -366,9 +524,10 @@ public class Main extends Activity {
  label(content,"Z-Library",14,muted,null);
  LinearLayout accounts=box(content,1,card);
  option(accounts,"书站账号",!restored?"读取中":api.cookie.isEmpty()?"登录":"退出登录",this::account);
- label(accounts,"当前镜像   ·   "+api.host,13,muted,null);
 
- option(accounts,"书目连接","立即检测",this::measure);
+ label(accounts,"唯一入口   ·   "+Mirror.ENTRY,13,muted,null);
+ label(accounts,"目标站点   ·   "+(api.host.isEmpty()?"尚未解析":api.host),13,muted,null);
+ option(accounts,"入口跳转","重新检测",this::refreshMirror);
  label(content,"阅读偏好",14,muted,null);
  LinearLayout look=box(content,1,card);
  option(look,"阅读配色",new String[]{"暖纸","护眼绿","夜间"}[p.getInt("theme",0)],this::theme);
@@ -381,7 +540,7 @@ public class Main extends Activity {
  option(sound,"语速",p.getFloat("rate",1f)+"×",()->select("朗读倍速",rates,i->{float r=Float.parseFloat(rates[i]);if(Player.live!=null)Player.live.rate(r);else p.edit().putFloat("rate",r).apply();}));
  label(content,"书城",14,muted,null);
  option(box(content,1,card),"加载封面",p.getBoolean("art",true)?"开启":"关闭",()->{boolean on=!p.getBoolean("art",true);p.edit().putBoolean("art",on).apply();if(!on)covers.evictAll();settings();});
- label(content,"青简  1.0   ·   Z-Library\n书籍保存在本机。搜索词发送给书站，启用朗读时会将选中文本分段发送给微软。",13,muted,null);
+ label(content,"青简  1.6   ·   Z-Library\n书籍保存在本机。搜索词发送给书站，启用朗读时会将选中文本分段发送给微软。",13,muted,null);
  nav();
  }
  void option(LinearLayout parent,String title,String value,Runnable click){
@@ -466,7 +625,7 @@ public class Main extends Activity {
  ui(()->{if(ticket!=requestId||books!=null)return;books=snapshot;restoreCovers(snapshot);more=false;info="本地书目 · 正在刷新";if(tab==0)render();});
  }catch(Exception ignored){}
  try{
- JSONArray data=Catalog.compact(rank?api.popular():api.browse(q,num,chinese,16));
+ JSONArray data=Catalog.compact(routed(rank,q,num,chinese));
  if(cache&&data.length()==0)throw new IOException("书站返回空列表");
  if(cache)try{Files.write(f.toPath(),data.toString().getBytes("UTF-8"));}catch(Exception ignored){}
  ui(()->{
@@ -548,7 +707,7 @@ public class Main extends Activity {
  if(local)a=Files.readAllBytes(new File(dir(url.substring(6)),"cover.bin").toPath());
  else{
  java.net.URL u=new java.net.URL(url);
- if(!u.getHost().endsWith(".cdn-zlib.sk")&&!u.getHost().endsWith(".z-lib.by")&&!u.getHost().endsWith(".cdn-zlib.ru"))return;
+ Mirror.checkPublic(Mirror.target(url));
  File image=new File(getCacheDir(),"art-"+UUID.nameUUIDFromBytes(url.getBytes("UTF-8")));
  if(image.exists())a=Files.readAllBytes(image.toPath());else{
  java.net.HttpURLConnection c=Catalog.open(u);c.setReadTimeout(6000);
